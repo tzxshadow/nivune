@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nuestro aniversario</title><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@1,600&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: #060406; overflow: hidden; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<script>
+// ======================= CONFIGURACIÓN =======================
+const FONDO = "#060406";
+const D = 4.5;             // distancia de la cámara
+const VEL_GIRO = 0.36;     // velocidad de giro (radianes por segundo)
+
+// Números, letras y símbolos, de menos a más "tinta". (El 6 y el 7 se reservan para los dorados.)
+const RAMPA = [".", "'", ",", ":", ";", "-", "~", "=", "+", "*", "i", "l", "c", "o", "x", "v", "z",
+               "1", "4", "2", "3", "5", "9", "u", "n", "s", "e", "a", "A", "E", "S", "B", "R", "H", "K",
+               "#", "%", "&", "$", "M", "W", "N", "0", "8", "@"];
+
+// Paletas de 6 tonos (de oscuro a claro). Colores apagados y elegantes, nada neón.
+const PAL_ROSA_PALO  = ["#2e0f1c","#5a2038","#8f3a5c","#c46a8a","#e79cb4","#f8d2de"];
+const PAL_ROSA_FUERTE= ["#3a0a24","#701446","#b02468","#d94a8a","#f184b0","#fcc6da"];
+const PAL_AZUL       = ["#0e1838","#1c3070","#3a56ac","#6a86d6","#9db4f0","#d2defc"];
+const PAL_PERVINCA   = ["#1a2048","#323c80","#5a64b8","#8890dc","#b4baf2","#e0e2fc"];
+const PAL_MORADO     = ["#200a30","#43175f","#6d2b92","#9a4cc0","#c382e0","#e8c4f4"];
+const PAL_LILA       = ["#2a1e44","#4e3c80","#7a68b4","#a898d6","#cfc4ee","#efeaff"];
+const PAL_BLANCA     = ["#2a262e","#58525e","#8f8896","#c4bec8","#ece8f0","#ffffff"];
+const PAL_PAPEL      = ["#26242a","#524f5a","#85828f","#b6b3be","#e2e0e8","#ffffff"];
+const PAL_CINTA      = ["#220a1e","#471538","#7a2a5e","#a84a82","#d07aa8","#f0b4d0"];
+const PAL_SALVIA     = ["#0e1a14","#1d3329","#33523f","#58795c","#8aa886","#bcd2b4"];
+const PAL_DORADO_C   = ["#3a2a0c","#6e4e14","#a87a20","#d9a834","#f2cc5e","#fff0b0"];
+const DORADO         = ["#b8893a","#d9ac4e","#f0cc78","#fff0c2"];     // 6 y 7 sueltos
+const COLORES_ESTRELLA = ["#b8a888","#d9c8a8","#efe2c4","#fffaf0"];
+const COLORES_CORAZON  = ["#c46a8a","#d98ca4","#e8a8bc","#f2c4d2"];
+const COLOR_AMBIENTE   = "#17121a";
+
+const FUENTE_SIMBOLOS = "'Segoe UI Symbol', 'Noto Sans Symbols2', 'Apple Symbols', 'DejaVu Sans', sans-serif";
+
+// ======================= UTILIDADES =======================
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const azar = mulberry32(20261215);
+const rnd = (a, b) => a + (b - a) * azar();
+const entero = (a, b) => Math.floor(rnd(a, b + 1));
+const TAU = Math.PI * 2;
+const limitar01 = (v) => Math.max(0, Math.min(1, v));
+const salidaCubica = (v) => 1 - Math.pow(1 - limitar01(v), 3);
+function salidaRebote(x) {          // se pasa un poquito y regresa: aparición suave
+  x = limitar01(x);
+  const c1 = 1.2, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+}
+const hash2 = (x, y) => { const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - Math.floor(v); };
+const mod1 = (v) => v - Math.floor(v);
+const cruz = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = (a) => { const m = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/m, a[1]/m, a[2]/m]; };
+function baseDesde(n) {
+  const ayuda = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const u = norm(cruz(ayuda, n));
+  return [u, cruz(n, u)];
+}
+
+// ======================= ESCENA (coordenadas del mundo, y hacia arriba) =======================
+const LUZ = norm([-0.45, 0.55, 0.7]);
+const CONO_Y0 = -0.62, CONO_Y1 = -0.12, CONO_R0 = 0.06, CONO_R1 = 0.70;   // nudo abajo (Y0), boca arriba (Y1)
+const COLA_L = 0.22;                                                   // papel suelto debajo del nudo
+
+// Arrugas del papel (función suave sobre el cono) y su derivada
+const arruga = (phi, t) => 0.55 * Math.sin(6 * phi + 2.5 * t) + 0.30 * Math.sin(11 * phi - 4 * t + 1.3) + 0.15 * Math.sin(19 * phi + 9 * t);
+const dArruga = (phi, t) => 0.55 * 6 * Math.cos(6 * phi + 2.5 * t) + 0.30 * 11 * Math.cos(11 * phi - 4 * t + 1.3) + 0.15 * 19 * Math.cos(19 * phi + 9 * t);
+
+const BASE = [0, -0.15, 0];
+const discos = [];
+const floresTallo = [];
+
+function crearDisco(o) {
+  const n = norm(o.n);
+  let u, v;
+  if (o.u) { u = norm(o.u); v = cruz(n, u); }
+  else { [u, v] = baseDesde(n); }
+  const d = Object.assign({
+    C: [0, 0, 0], Ru: 0.2, Rv: 0.2, pal: PAL_ROSA_PALO, pal2: null, forma: "rosa",
+    petalos: 6, capas: 2.8, feston: 0, floretes: 5.5,
+    rot: rnd(0, TAU), h: 0.35, retraso: 0, dur: 2.0, base: BASE,
+  }, o, { n, u, v });
+  discos.push(d);
+  return d;
+}
+
+// Flores principales sobre un domo (patrón de girasol / ángulo dorado)
+const NF = 36, RD = 0.90, HD = 0.80, YC = -0.16, TH_MAX = 1.32;
+const RECETAS = [
+  { forma: "rosa",      pal: PAL_ROSA_PALO },
+  { forma: "hortensia", pal: PAL_AZUL,        pal2: PAL_LILA },
+  { forma: "peonia",    pal: PAL_ROSA_FUERTE },
+  { forma: "aster",     pal: PAL_LILA },
+  { forma: "rosa",      pal: PAL_MORADO },
+  { forma: "hortensia", pal: PAL_LILA,        pal2: PAL_AZUL },
+  { forma: "peonia",    pal: PAL_ROSA_PALO },
+  { forma: "rosa",      pal: PAL_ROSA_FUERTE },
+  { forma: "aster",     pal: PAL_AZUL },
+  { forma: "peonia",    pal: PAL_MORADO },
+  { forma: "rosa",      pal: PAL_PERVINCA },
+  { forma: "hortensia", pal: PAL_ROSA_PALO,   pal2: PAL_LILA },
+];
+for (let k = 0; k < NF; k++) {
+  const th = TH_MAX * Math.sqrt((k + 0.5) / NF);
+  const ph = k * 2.39996;
+  const x = RD * Math.sin(th) * Math.cos(ph);
+  const y = YC + HD * Math.cos(th);
+  const z = RD * Math.sin(th) * Math.sin(ph);
+  const n = norm([x / (RD * RD), (y - YC) / (HD * HD), z / (RD * RD)]);
+  const rec = RECETAS[(k * 7) % RECETAS.length];
+  let R = 0.235 - 0.03 * (th / TH_MAX) + rnd(0, 0.03);
+  const o = { C: [x, y, z], n, Ru: R, Rv: R, forma: rec.forma, pal: rec.pal, pal2: rec.pal2,
+              retraso: 3.4 + 6.0 * (k / NF) + rnd(0, 0.35), dur: 2.2 };
+  if (rec.forma === "rosa")      { o.capas = rnd(2.4, 3.2); o.h = 0.45; }
+  if (rec.forma === "peonia")    { o.capas = rnd(2.2, 2.8); o.petalos = entero(7, 9); o.feston = 0.13; o.h = 0.40; }
+  if (rec.forma === "hortensia") { o.floretes = rnd(5.2, 6.4); o.Ru = o.Rv = R * 1.08; o.h = 0.28; }
+  if (rec.forma === "aster")     { o.petalos = entero(13, 16); o.feston = 0.20; o.h = 0.22; o.Ru = o.Rv = R * 0.92; }
+  floresTallo.push(crearDisco(o));
+}
+
+// Flores chicas alrededor del borde del papel
+for (let k = 0; k < 7; k++) {
+  const ph = k * TAU / 7 + rnd(-0.2, 0.2);
+  const rec = [RECETAS[0], RECETAS[1], RECETAS[3], RECETAS[6], RECETAS[10], RECETAS[7], RECETAS[8]][k];
+  floresTallo.push(crearDisco({
+    C: [0.74 * Math.cos(ph), -0.14 + rnd(-0.03, 0.03), 0.74 * Math.sin(ph)],
+    n: [Math.cos(ph), 0.12, Math.sin(ph)], Ru: 0.14, Rv: 0.14,
+    forma: rec.forma, pal: rec.pal, pal2: rec.pal2,
+    petalos: rec.forma === "aster" ? 13 : 8, feston: rec.forma === "aster" ? 0.2 : rec.forma === "peonia" ? 0.12 : 0,
+    retraso: 7.5 + rnd(0, 1.8), dur: 1.9,
+  }));
+}
+
+// Hojas (verde salvia) alrededor
+for (let k = 0; k < 12; k++) {
+  const ph = k * TAU / 12 + rnd(-0.15, 0.15);
+  const alto = k % 3 === 0 ? 0.95 : 0.35;
+  const u = norm([Math.cos(ph) * 0.9, alto, Math.sin(ph) * 0.9]);
+  const tan = [-Math.sin(ph), 0, Math.cos(ph)];
+  const P = [0.82 * Math.cos(ph), -0.05, 0.82 * Math.sin(ph)];
+  crearDisco({
+    C: [P[0] + u[0] * 0.2, P[1] + u[1] * 0.2, P[2] + u[2] * 0.2],
+    n: cruz(tan, u), u, Ru: 0.32, Rv: 0.11, pal: PAL_SALVIA, forma: "hoja",
+    retraso: 3.0 + rnd(0, 2.2), dur: 2.0,
+  });
+}
+
+// Florecitas blancas y lilas (tipo "nube") sobre el domo
+for (let k = 0; k < 34; k++) {
+  const th = rnd(0.15, 1.32), ph = rnd(0, TAU);
+  const e = 1.05;
+  const x = e * RD * Math.sin(th) * Math.cos(ph);
+  const y = YC + e * HD * Math.cos(th);
+  const z = e * RD * Math.sin(th) * Math.sin(ph);
+  const n = norm([x / (RD * RD), (y - YC) / (HD * HD), z / (RD * RD)]);
+  const R = rnd(0.045, 0.07);
+  crearDisco({
+    C: [x, y, z], n, Ru: R, Rv: R, forma: "aster", petalos: 5, feston: 0.25,
+    pal: azar() < 0.55 ? PAL_BLANCA : PAL_LILA, capas: 1.6, h: 0.5,
+    retraso: 8.5 + rnd(0, 2.8), dur: 1.4,
+  });
+}
+
+// Ramitas altas con florecitas
+const ramitas = [];
+for (let k = 0; k < 9; k++) {
+  const ph = k * TAU / 9 + rnd(-0.25, 0.25);
+  const Rs = rnd(0.25, 0.95), Ys = rnd(0.72, 1.08);
+  const B = [0, -0.2, 0];
+  const T = [Rs * Math.cos(ph), Ys, Rs * Math.sin(ph)];
+  const Ct = [0.3 * T[0], 0.35 * T[1] + 0.1, 0.3 * T[2]];
+  const pts = [];
+  for (let j = 0; j <= 70; j++) {
+    const s = j / 70, q = 1 - s;
+    pts.push([
+      B[0]*q*q + 2*Ct[0]*s*q + T[0]*s*s,
+      B[1]*q*q + 2*Ct[1]*s*q + T[1]*s*s,
+      B[2]*q*q + 2*Ct[2]*s*q + T[2]*s*s,
+    ]);
+  }
+  const retraso = 5.0 + rnd(0, 2.2);
+  ramitas.push({ pts, retraso });
+  for (let m = 0; m < 4; m++) {
+    const idx = 44 + m * 8 + entero(0, 3);
+    const P = pts[Math.min(70, idx)];
+    const n = norm([P[0] + rnd(-0.3, 0.3), P[1] * 0.4 + 0.5, P[2] + rnd(-0.3, 0.3)]);
+    const R = rnd(0.05, 0.075);
+    crearDisco({
+      C: P, n, Ru: R, Rv: R, forma: "aster", petalos: 5, feston: 0.25,
+      pal: azar() < 0.6 ? PAL_BLANCA : PAL_LILA, capas: 1.6, h: 0.5,
+      retraso: retraso + 2.8 + m * 0.45, dur: 1.4,
+    });
+  }
+}
+
+// Moño en el nudo, con dos colitas de listón
+{
+  const y = CONO_Y0 + 0.035;
+  const r = CONO_R0 * 1.12 + 0.012;
+  const C0 = [0, y, r];
+  for (const lado of [-1, 1]) {
+    const C = [lado * 0.115, C0[1] + 0.03, C0[2] + 0.01];
+    crearDisco({
+      C, base: C, n: [0, -0.05, 1], u: [lado * 0.93, 0.37, 0.1],
+      Ru: 0.125, Rv: 0.06, pal: PAL_CINTA, forma: "hoja", retraso: 2.8, dur: 1.4,
+    });
+    const cola = [C0[0] + lado * 0.03, C0[1] - 0.2, C0[2] + 0.02];
+    crearDisco({
+      C: cola, base: C0, n: [0, 0, 1], u: [lado * 0.28, -1, 0],
+      Ru: 0.19, Rv: 0.04, pal: PAL_CINTA, forma: "hoja", retraso: 3.0, dur: 1.6,
+    });
+  }
+  crearDisco({ C: C0, base: C0, n: [0, -0.05, 1], Ru: 0.042, Rv: 0.042, pal: PAL_CINTA,
+               forma: "rosa", capas: 1.2, retraso: 3.2, dur: 1.0 });
+}
+
+// Tallos sueltos que cuelgan debajo del nudo
+const tallosSueltos = [];
+for (let k = 0; k < 13; k++) {
+  const al = k * TAU / 13 + rnd(-0.2, 0.2);
+  const abre = rnd(0.02, 0.085);
+  const largo = rnd(0.40, 0.62);
+  tallosSueltos.push({
+    p0: [0.012 * Math.cos(al), CONO_Y0 + 0.02, 0.012 * Math.sin(al)],
+    p1: [abre * Math.cos(al), CONO_Y0 - largo, abre * Math.sin(al)],
+    retraso: 0.5 + rnd(0, 0.9),
+  });
+}
+
+// ======================= PANTALLA (se recalcula al cambiar de tamaño) =======================
+const lienzo = document.getElementById("lienzo");
+const ctx = lienzo.getContext("2d");
+let W, H, dpr, S, PASO_X, PASO_Y, MARGEN_X, MARGEN_Y, cx, cy, escalaUI;
+let xs, ys, columnas, filas, total, ruidoA, ruidoB, zbuf, aChar, aColor;
+let cono, ANILLOS, estrellas, digitos, corazones, petalosCaen, fuenteLed;
+let cY = 1, sY = 0, cX = 1, sX = 0;
+
+function lado() {
+  if (W / H < 0.85) return rnd(W * 0.03, W * 0.97);
+  return azar() < 0.5 ? rnd(W * 0.03, W * 0.20) : rnd(W * 0.80, W * 0.97);
+}
+
+function configurar() {
+  W = Math.max(280, window.innerWidth); H = Math.max(280, window.innerHeight);
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (W * H * dpr * dpr > 6e6) dpr = Math.sqrt(6e6 / (W * H));
+  lienzo.width = Math.round(W * dpr); lienzo.height = Math.round(H * dpr);
+  lienzo.style.width = W + "px"; lienzo.style.height = H + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  S = Math.min(W / 2.45, H / 2.7);
+  PASO_Y = Math.max(6, Math.min(20, S / 25));
+  PASO_X = PASO_Y * 0.75;
+  while ((W / PASO_X) * (H / PASO_Y) > 26000) { PASO_Y += 0.5; PASO_X = PASO_Y * 0.75; }
+  escalaUI = PASO_X / 9;
+  MARGEN_X = PASO_X / 2; MARGEN_Y = PASO_Y / 2;
+  cx = W / 2; cy = H / 2 + 0.07 * S;
+  fuenteLed = "bold " + (PASO_X * 1.35).toFixed(1) + "px Consolas, 'Courier New', monospace";
+
+  columnas = Math.floor(W / PASO_X); filas = Math.floor(H / PASO_Y);
+  total = columnas * filas;
+  xs = []; ys = [];
+  for (let i = 0; i < columnas; i++) xs.push(MARGEN_X + i * PASO_X);
+  for (let j = 0; j < filas; j++) ys.push(MARGEN_Y + j * PASO_Y);
+
+  const R = mulberry32(777);
+  ruidoA = new Float32Array(total); ruidoB = new Float32Array(total);
+  for (let i = 0; i < total; i++) { ruidoA[i] = R(); ruidoB[i] = R(); }
+  zbuf = new Float32Array(total);
+  aChar = new Array(total); aColor = new Array(total);
+
+  // ---- Papel: fruncido y atado en el nudo; abajo queda suelto ----
+  const altoCono = CONO_Y1 - CONO_Y0;
+  const perfil = (t) => CONO_R0 + (CONO_R1 - CONO_R0) * Math.pow(t, 1.45);
+  ANILLOS = Math.ceil(altoCono * S / PASO_Y * 2.8);
+  cono = [];
+  for (let a = 0; a < ANILLOS; a++) {
+    const t = a / (ANILLOS - 1);
+    const y0 = CONO_Y0 + altoCono * t;
+    const rim = t > 0.88 ? (t - 0.88) / 0.12 : 0;
+    const cinta = t < 0.06;
+    const r = perfil(t);
+    const drdy = (perfil(Math.min(1, t + 0.01)) - perfil(Math.max(0, t - 0.01))) / (0.02 * altoCono);
+    const cant = Math.max(12, Math.ceil(r * TAU * S / PASO_X * 2.8));
+    const frunce = Math.pow(1 - t, 1.3);
+    for (let j = 0; j < cant; j++) {
+      const phi = TAU * (j + (a % 2) * 0.5) / cant;
+      const A = arruga(phi, t) + 0.9 * Math.sin(13 * phi + 1.3 * t) * frunce;      // pliegues que se juntan en el nudo
+      const dA = dArruga(phi, t) + 0.9 * 13 * Math.cos(13 * phi + 1.3 * t) * frunce;
+      const labio = rim > 0 ? 0.075 * rim * rim * (1 + 0.55 * Math.sin(9 * phi + 1) + 0.3 * Math.sin(17 * phi)) : 0;
+      const rr = (r + labio) * (1 + 0.07 * A * (0.25 + 0.75 * t)) * (cinta ? 1.12 : 1);
+      const y = y0 + (rim > 0 ? 0.04 * rim * rim * Math.sin(7 * phi) : 0);
+      const cs = Math.cos(phi), sn = Math.sin(phi);
+      const kk = 0.045 * (0.25 + 0.75 * t);
+      const n = rim > 0 ? norm([cs, 0.25, sn]) : norm([cs - sn * kk * dA, -drdy, sn + cs * kk * dA]);
+      let crease = 0;
+      if (t > 0.12 && !cinta) {
+        if (Math.abs(Math.sin(4.5 * phi + 3.2 * t)) < 0.075) crease = 1;
+        if (Math.abs(Math.sin(8.2 * phi - 5 * t + 1)) < 0.06) crease = 1;
+        const s0 = ((phi - 1.2 + 1.5 * t) % TAU + TAU) % TAU;
+        if (s0 < 0.05) crease = 2;                    // costura donde se traslapa el papel
+      }
+      if (t < 0.5 && !cinta && Math.abs(Math.sin(6.5 * phi + 0.65 * t)) < 0.09 * (1 - t)) crease = Math.max(crease, 1);   // pliegues hacia el nudo
+      cono.push({ x: rr * cs, y, z: rr * sn, nx: n[0], ny: n[1], nz: n[2], t, phi, a, cinta, rim, A, crease });
+    }
+  }
+  // Colita de papel arrugado que sobra debajo del nudo (queda suelta)
+  const nCola = Math.max(5, Math.ceil(COLA_L * S / PASO_Y * 2.8));
+  for (let a = 0; a < nCola; a++) {
+    const u = a / (nCola - 1);
+    const y0 = CONO_Y0 - COLA_L * u;
+    const r = CONO_R0 * 1.15 + 0.11 * Math.pow(u, 0.8);
+    const cant = Math.max(10, Math.ceil(r * TAU * S / PASO_X * 2.8));
+    for (let j = 0; j < cant; j++) {
+      const phi = TAU * (j + (a % 2) * 0.5) / cant;
+      const A = 0.8 * Math.sin(9 * phi + 2 * u) + 0.5 * Math.sin(17 * phi - 3 * u);
+      const rr = r * (1 + 0.14 * u * A);
+      const y = y0 - (u > 0.8 ? 0.025 * Math.sin(11 * phi) * (u - 0.8) / 0.2 : 0);
+      const cs = Math.cos(phi), sn = Math.sin(phi);
+      const n = norm([cs, 0.45, sn]);
+      const crease = Math.abs(Math.sin(7 * phi + u)) < 0.08 ? 1 : 0;
+      cono.push({ x: rr * cs, y, z: rr * sn, nx: n[0], ny: n[1], nz: n[2], t: u, phi, a: 0, cinta: false, rim: 0, A, crease });
+    }
+  }
+
+  // ---- Fondo: estrellas champán, 6 y 7 dorados, corazones y pétalos ----
+  const nEst = Math.max(60, Math.min(200, Math.round(total / 110)));
+  estrellas = [];
+  for (let n = 0; n < nEst; n++) {
+    estrellas.push({ i: Math.floor(R() * total), fase: R() * TAU, ch: R() < 0.3 ? "+" : R() < 0.5 ? "*" : "·" });
+  }
+  digitos = [];
+  const cuantos = Math.round(Math.min(44, Math.max(18, total / 420)));
+  const ecx = cx, ecy = cy - 0.02 * S, rx = 1.15 * S, ry = 1.38 * S;
+  let intentos = 0;
+  while (digitos.length < cuantos && intentos < 5000) {
+    intentos++;
+    const fila = 1 + Math.floor(R() * (filas - 2)), col = 1 + Math.floor(R() * (columnas - 2));
+    const ex = (xs[col] - ecx) / rx, ey = (ys[fila] - ecy) / ry;
+    if (ex * ex + ey * ey < 1) continue;            // dentro del ramo: no
+    digitos.push({ i: fila * columnas + col, d: R() < 0.5 ? "6" : "7", fase: R() * TAU });
+  }
+  corazones = [];
+  for (let n = 0; n < 14; n++) {
+    corazones.push({ x: lado(), y: rnd(0, H), v: rnd(8, 22) * escalaUI, fase: rnd(0, TAU),
+                     c: COLORES_CORAZON[entero(0, 3)], tam: rnd(9, 15) * Math.max(0.8, escalaUI) });
+  }
+  petalosCaen = [];
+  for (let n = 0; n < 24; n++) {
+    petalosCaen.push({ x: lado(), y: rnd(0, H), v: rnd(10, 26) * escalaUI, fase: rnd(0, TAU),
+                       c: COLORES_CORAZON[entero(0, 3)], ch: azar() < 0.5 ? "·" : "'" });
+  }
+}
+
+function caracterPara(br, n) {
+  let k = Math.floor(br * (RAMPA.length - 1) + (n - 0.5) * 1.5);
+  k = Math.max(0, Math.min(RAMPA.length - 1, k));
+  return RAMPA[k];
+}
+function colorPara(pal, br, n) {
+  const k = Math.floor(br * pal.length + (n - 0.5) * 0.9);
+  return pal[Math.max(0, Math.min(pal.length - 1, k))];
+}
+
+// ======================= RENDER =======================
+function rotar(v) {
+  const x1 = v[0] * cY + v[2] * sY, z1 = -v[0] * sY + v[2] * cY;
+  return [x1, v[1] * cX - z1 * sX, v[1] * sX + z1 * cX];
+}
+function poner(i, z, ch, co) {
+  if (z > zbuf[i]) { zbuf[i] = z; aChar[i] = ch; aColor[i] = co; }
+}
+
+function dibujarDisco(d, t) {
+  const vp = d.vuela === undefined ? null : (t - d.vuela) / 2.1;
+  if (vp !== null && vp <= 0) return;
+  const sc = vp !== null ? 1 : salidaRebote((t - d.retraso) / d.dur);
+  if (sc <= 0.03) return;
+  const k0 = Math.min(1, sc);
+  let C = [d.base[0] + (d.C[0] - d.base[0]) * k0,
+             d.base[1] + (d.C[1] - d.base[1]) * k0,
+             d.base[2] + (d.C[2] - d.base[2]) * k0];
+  d.giro = 0;
+  if (vp !== null && vp < 1) { const e = suave(vp), T = rotar(C), k = S * D / (D - T[2]), m = 1 + 1.8 * (1 - e), X = W / 2 + (cx + T[0] * k - W / 2) * e, Y = H * .58 + (cy - T[1] * k - H * .58) * e;
+    C = inversa((X - cx) / (k * m), (cy - Y) / (k * m), D - (D - T[2]) / m); }
+  d.Cactual = C;
+  const Cr = rotar(C), ur = rotar(d.u), vr = rotar(d.v), nr = rotar(d.n);
+  const k = S * D / (D - Cr[2]);
+  const Ru = d.Ru * sc, Rv = d.Rv * sc;
+  const m11 = k * Ru * ur[0] / PASO_X, m12 = k * Rv * vr[0] / PASO_X;
+  const m21 = -k * Ru * ur[1] / PASO_Y, m22 = -k * Rv * vr[1] / PASO_Y;
+  const det = m11 * m22 - m12 * m21;
+  if (Math.abs(det) < 1e-4) return;
+  const fc = (cx + Cr[0] * k - MARGEN_X) / PASO_X;
+  const fr = (cy - Cr[1] * k - MARGEN_Y) / PASO_Y;
+  const ex = Math.abs(m11) + Math.abs(m12) + 0.6;
+  const ey = Math.abs(m21) + Math.abs(m22) + 0.6;
+  const forma = d.forma;
+  const esHoja = forma === "hoja";
+  const atras = !esHoja && nr[2] < -0.12 && !d.giro;
+
+  for (let row = Math.max(0, Math.floor(fr - ey)); row <= Math.min(filas - 1, Math.ceil(fr + ey)); row++) {
+    const dy = row - fr;
+    for (let col = Math.max(0, Math.floor(fc - ex)); col <= Math.min(columnas - 1, Math.ceil(fc + ex)); col++) {
+      const dx = col - fc;
+      const a = (m22 * dx - m12 * dy) / det;
+      const b = (-m21 * dx + m11 * dy) / det;
+      const s2 = a * a + b * b;
+      if (s2 > 1) continue;
+      const s = Math.sqrt(s2);
+      let th = 0;
+      if (esHoja) {
+        if (Math.abs(b) > 1 - Math.pow(Math.abs(a), 1.6)) continue;     // hoja con punta
+      } else {
+        th = Math.atan2(b, a) + d.rot + d.giro;
+        if (d.feston && s > 1 - d.feston * (0.5 + 0.5 * Math.cos(th * d.petalos))) continue;   // borde de pétalos
+      }
+      const z = Cr[2] + Ru * a * ur[2] + Rv * b * vr[2] + nr[2] * d.h * Ru * (1 - s2);
+      const i = row * columnas + col;
+      if (z <= zbuf[i]) continue;
+
+      // Luz sobre la superficie abombada
+      const q = 1.5 * d.h;
+      const lx = nr[0] + q * (a * ur[0] + b * vr[0]);
+      const ly = nr[1] + q * (a * ur[1] + b * vr[1]);
+      const lz = nr[2] + q * (a * ur[2] + b * vr[2]);
+      const lm = Math.hypot(lx, ly, lz) || 1;
+      let luz = (lx * LUZ[0] + ly * LUZ[1] + lz * LUZ[2]) / lm;
+      if (esHoja) luz = Math.abs(luz);
+      luz = limitar01(luz);
+
+      let br, pal = d.pal;
+      if (esHoja) {
+        br = 0.22 + 0.30 * (1 - Math.abs(b)) + 0.38 * luz + (Math.abs(b) < 0.06 ? 0.22 : 0);
+        if (Math.abs(mod1(a * 6 + Math.abs(b) * 4) - 0.5) > 0.44) br *= 0.8;       // nervaduras
+      } else if (atras) {
+        pal = PAL_SALVIA;
+        br = 0.22 + 0.35 * (1 - s) + 0.25 * ruidoB[i];
+      } else if (forma === "rosa") {
+        // pétalos enrollados en espiral: cada vuelta tiene un borde claro y una sombra
+        const esp = mod1(s * d.capas + th / TAU);
+        br = 0.26 + 0.52 * Math.pow(esp, 1.4) + 0.26 * luz;
+        if (esp < 0.09) br *= 0.5;
+        br *= 0.55 + 0.45 * Math.min(1, s * 1.5 + 0.2);
+        if (s < 0.14) br = 0.24 + 0.16 * Math.sin(th * 3 + s * 20);
+        if (s > 0.84) br *= 0.55;
+      } else if (forma === "peonia") {
+        // muchos pétalos ondulados en capas
+        const ond = 0.5 + 0.5 * Math.cos(th * d.petalos + s * 5);
+        const capa = mod1(s * d.capas + 0.14 * ond);
+        br = 0.28 + 0.44 * capa + 0.14 * ond + 0.28 * luz;
+        if (capa < 0.12) br *= 0.55;
+        if (s < 0.18) br = 0.36 + 0.25 * ond;
+        if (s > 0.84) br *= 0.55;
+      } else if (forma === "hortensia") {
+        // racimo de florecitas de 4 pétalos, cada una con su tono
+        const gs = d.floretes;
+        const gy = b * gs, fila = Math.floor(gy);
+        const gx = a * gs + (((fila % 2) + 2) % 2) * 0.5;
+        const celx = Math.floor(gx);
+        const fx = gx - celx - 0.5, fy = gy - fila - 0.5;
+        const r = Math.hypot(fx, fy);
+        const h = hash2(celx, fila);
+        if (d.pal2 && h > 0.68) pal = d.pal2;
+        if (r > 0.5) {
+          br = 0.10 + 0.16 * luz;                                  // hueco oscuro entre florecitas
+        } else {
+          const pet = 0.5 + 0.5 * Math.cos(4 * Math.atan2(fy, fx) + h * 6);
+          br = 0.34 + 0.32 * pet * Math.min(1, r * 2.6) + 0.28 * luz + (h - 0.5) * 0.22;
+          if (r < 0.1) br = 0.88;                                  // centro claro
+        }
+        if (s > 0.86) br *= 0.55;
+      } else {
+        // aster / margarita: rayos finos y centro dorado
+        const ray = 0.5 + 0.5 * Math.cos(th * d.petalos);
+        if (s < 0.2) {
+          pal = PAL_DORADO_C;
+          br = 0.45 + 0.35 * (0.5 + 0.5 * Math.sin(th * 5 + s * 30));
+        } else {
+          br = 0.36 + 0.30 * ray + 0.14 * s + 0.28 * luz;
+          if (ray < 0.25) br *= 0.6;
+          if (s > 0.88) br *= 0.65;
+        }
+      }
+      br = limitar01(br);
+      poner(i, z, caracterPara(br, ruidoA[i]), colorPara(pal, br, ruidoB[i]));
+    }
+  }
+}
+
+function dibujarLinea(p0, p1, pal) {
+  const a = rotar(p0), b = rotar(p1);
+  const dxc = (b[0] - a[0]) * S / PASO_X, dyc = (b[1] - a[1]) * S / PASO_Y;
+  const n = Math.ceil(Math.hypot(dxc, dyc) * 1.8) + 1;
+  for (let j = 0; j <= n; j++) {
+    const f = j / n;
+    const x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f, z = a[2] + (b[2] - a[2]) * f;
+    const k = S * D / (D - z);
+    const col = Math.round((cx + x * k - MARGEN_X) / PASO_X);
+    const row = Math.round((cy - y * k - MARGEN_Y) / PASO_Y);
+    if (col < 0 || col >= columnas || row < 0 || row >= filas) continue;
+    const i = row * columnas + col;
+    const ch = ruidoA[i] < 0.30 ? "|" : ruidoA[i] < 0.5 ? "!" : ruidoA[i] < 0.68 ? "l" : ruidoA[i] < 0.84 ? "i" : "1";
+    poner(i, z - 0.02, ch, pal[2 + Math.floor(ruidoB[i] * 2.5)]);
+  }
+}
+
+function dibujarPunto(p, ch, co) {
+  const a = rotar(p);
+  const k = S * D / (D - a[2]);
+  const col = Math.round((cx + a[0] * k - MARGEN_X) / PASO_X);
+  const row = Math.round((cy - a[1] * k - MARGEN_Y) / PASO_Y);
+  if (col < 0 || col >= columnas || row < 0 || row >= filas) return;
+  poner(row * columnas + col, a[2] + 0.01, ch, co);
+}
+
+// ======================= ANIMACIÓN =======================
+let ang = 0.5;
+let arrastrando = false, ultimoX = 0;
+lienzo.addEventListener("pointerdown", (e) => { arrastrando = true; ultimoX = e.clientX; lienzo.style.cursor = "grabbing"; try { lienzo.setPointerCapture(e.pointerId); } catch (_) {} });
+lienzo.addEventListener("pointermove", (e) => { if (arrastrando) { ang += (e.clientX - ultimoX) * 0.012; ultimoX = e.clientX; } });
+const soltar = () => { arrastrando = false; lienzo.style.cursor = "grab"; };
+lienzo.addEventListener("pointerup", soltar);
+lienzo.addEventListener("pointercancel", soltar);
+
+let pendiente = false;
+function reajustar() {
+  if (pendiente) return;
+  pendiente = true;
+  requestAnimationFrame(() => { pendiente = false; configurar(); });
+}
+window.addEventListener("resize", reajustar);
+window.addEventListener("orientationchange", reajustar);
+
+const PAL_DORADO=["#5a3e10","#8c651e","#b88c34","#d8ae52","#f0d284","#fff0bc"],PAL_ROJO=["#3a0a0c","#5e1216","#8a2226","#b0453c","#d07a66","#f0bfa6"],PAL_PERG=["#6e5434","#9b7c50","#c2a273","#dcc493","#efdcb4","#fff3d6"];
+function dSeg(px, py, x1, y1, x2, y2) {
+  const vx = x2 - x1, vy = y2 - y1, l2 = vx * vx + vy * vy;
+  let t = l2 ? ((px - x1) * vx + (py - y1) * vy) / l2 : 0; t = limitar01(t);
+  return Math.hypot(px - (x1 + vx * t), py - (y1 + vy * t));
+}
+function pergamino(i, br, base) {
+  return [caracterPara(limitar01(br) * 0.78, ruidoA[i]), colorPara(PAL_PERG, limitar01(br), ruidoB[i])];
+}
+
+function dibujarCarta(c, ahora) {
+  const hw = ew / 2 * c.kc, hh = eh / 2 * c.kc;
+  if (hw < 3) return;
+  const ecyF = c.ecy;
+  const c0 = Math.max(0, Math.floor((ecx - hw * 1.2 - MARGEN_X) / PASO_X)), c1 = Math.min(columnas - 1, Math.ceil((ecx + hw * 1.2 - MARGEN_X) / PASO_X));
+  const r0 = Math.max(0, Math.floor((ecyF - hh * 2.5 - MARGEN_Y) / PASO_Y)), r1 = Math.min(filas - 1, Math.ceil((ecyF + hh * 1.3 - MARGEN_Y) / PASO_Y));
+  const tip = -1 + 1.06 * Math.cos(c.th);
+  const vt = -0.78 - 1.25 * c.L;
+  const rs = ew * 0.07 * c.sel * c.kc * (1 + 0.04 * Math.sin(ahora * 3));
+  const aletaCerrada = c.th < Math.PI / 2;
+  const total2 = 2 * hw + 2 * hh;
+  const frente = c.rev * 1.9;
+  for (let row = r0; row <= r1; row++) {
+    const py = ys[row] - ecyF, v = py / hh;
+    for (let col = c0; col <= c1; col++) {
+      const px = xs[col] - ecx, u = px / hw;
+      const i = row * columnas + col;
+      let ch = null, co = null;
+
+      // --- sello de lacre (pegado a la punta de la solapa)
+      if (rs > 1 && aletaCerrada) {
+        const dd = Math.hypot(px, py - tip * hh) / rs;
+        if (dd < 1) {
+          const nz = Math.sqrt(1 - dd * dd), dx = px / rs, dy = -(py - tip * hh) / rs;
+          const luz = limitar01(dx * LUZ[0] + dy * LUZ[1] + nz * LUZ[2]);
+          if (dd > 0.78) { ch = ruidoA[i] < 0.5 ? "o" : "O"; co = PAL_DORADO[2 + Math.floor(luz * 3)]; }
+          else if (dd < 0.2) { ch = "*"; co = "#fff8df"; }
+          else { const br = 0.35 + 0.5 * luz; ch = caracterPara(br, ruidoA[i]); co = colorPara(PAL_ROJO, br, ruidoB[i]); }
+          poner(i, -1, ch, co); continue;
+        }
+      }
+      const dentro = Math.abs(u) <= 1 && Math.abs(v) <= 1;
+      const mask = Math.hypot(u * 0.55, v * 0.8) < frente + (ruidoB[i] - 0.5) * 0.25;
+      const orilla = Math.abs(Math.hypot(u * 0.55, v * 0.8) - frente) < 0.05 && c.rev < 1.1;
+
+      // --- sombra y borde dorado se dibujan aunque aún no esté el papel
+      let enBorde = false, enBordeIn = false;
+      if (dentro) {
+        const be = Math.min((1 - Math.abs(u)) * hw, (1 - Math.abs(v)) * hh);
+        if (be < PASO_X * 1.1 || be < PASO_Y * 0.9) {
+          let m;
+          if ((1 - Math.abs(v)) * hh < (1 - Math.abs(u)) * hw) m = v < 0 ? Math.abs(u) * hw : hw + 2 * hh + (1 - Math.abs(u)) * hw;
+          else m = hw + (v + 1) * hh;
+          if (m / total2 <= c.borde) enBorde = true;
+        } else if (be < PASO_X * 2.1 && c.rev > 0.5 && mask) enBordeIn = true;
+      }
+
+      // --- solapa de arriba (cerrada: tapa; abierta: queda detrás de la carta)
+      let enAleta = false;
+      if (aletaCerrada) {
+        if (v >= -1 && v <= tip && tip + 1 > 0.01 && Math.abs(u) <= (tip - v) / (tip + 1)) enAleta = 1;
+      } else if (v <= -1 && v >= tip && -1 - tip > 0.01 && Math.abs(u) <= (v - tip) / (-1 - tip)) enAleta = 2;
+      if (enAleta === 1 && mask) {
+        const mg = ((tip - v) / (tip + 1) - Math.abs(u)) * hw;
+        if (mg < PASO_X * 1.7) { ch = u < 0 ? "\\" : "/"; co = PAL_DORADO[3 + (ruidoB[i] < 0.5 ? 1 : 0)]; }
+        else { ch = ruidoA[i] < 0.6 ? "." : "'"; co = PAL_PERG[4 + (ruidoB[i] < 0.5 ? 1 : 0)]; }
+        poner(i, -1, ch, co); continue;
+      }
+
+      if (mask) {
+        // --- carta (hoja) que asoma por el sobre
+        const vV = 0.06 - 1.06 * Math.abs(u);
+        if (c.letra && Math.abs(u) <= 0.8 && v >= vt && v < vV) {
+          const bl = Math.min((0.8 - Math.abs(u)) * hw, (v - vt) * hh);
+          if (bl < PASO_X * 0.9) { ch = "="; co = PAL_DORADO[2 + Math.floor(ruidoB[i] * 2)]; }
+          else if (row % 3 === 0 && Math.abs(u) < 0.58 && v > vt + 0.28) { ch = "-"; co = PAL_PERG[2]; }
+          else { ch = ruidoA[i] < 0.5 ? "." : "'"; co = PAL_PERG[4 + (ruidoB[i] < 0.4 ? 1 : 0)]; }
+          poner(i, -1, ch, co); continue;
+        }
+        if (dentro) {
+          if (enBorde) { const sh = 0.5 + 0.5 * Math.sin(ahora * 3 + (col + row) * 0.35); ch = Math.abs(u) > Math.abs(v) * hh / hw ? "|" : "="; co = PAL_DORADO[2 + Math.floor(sh * 3.4)]; poner(i, -1, ch, co); continue; }
+          if (enBordeIn) { ch = ruidoA[i] < 0.5 ? "-" : "~"; co = PAL_PERG[1]; poner(i, -1, ch, co); continue; }
+          if (v > vV) {
+            // frente del sobre: papel, solapa inferior y dobleces
+            const enBajo = v > 0.06 + 0.94 * Math.abs(u);
+            let br = 0.50 + 0.10 * (1 - v) * 0.5 + 0.1 * (ruidoB[i] - 0.5) - (enBajo ? 0.1 : 0);
+            const dLado = Math.min(dSeg(px, py, -0.95 * hw, 0.9 * hh, -0.43 * hw, 0.29 * hh), dSeg(px, py, 0.95 * hw, 0.9 * hh, 0.43 * hw, 0.29 * hh));
+            const dV = dSeg(px, py, -hw, hh * 0.99, 0, hh * 0.06) < PASO_X * 0.6 || dSeg(px, py, hw, hh * 0.99, 0, hh * 0.06) < PASO_X * 0.6;
+            if (c.dob > ruidoA[i] && (dLado < PASO_X * 0.55 || dV)) {
+              if (dV) ch = u < 0 ? "/" : "\\"; else ch = u < 0 ? "/" : "\\";
+              co = PAL_PERG[1];
+            } else {
+              [ch, co] = pergamino(i, br);
+              if (enBajo && ruidoA[i] < 0.35) ch = ruidoB[i] < 0.5 ? "_" : "-";
+            }
+          } else {
+            // interior del sobre: forro rojo hecho de 6 y 7
+            const br = 0.26 + 0.14 * Math.sin((col + row) * 0.9) + 0.1 * ruidoB[i];
+            ch = (row + col) % 2 === 0 ? "6" : "7"; co = colorPara(PAL_ROJO, br, ruidoB[i]);
+          }
+          if (orilla) { ch = "+"; co = PAL_DORADO[4]; }
+          poner(i, -1, ch, co); continue;
+        }
+        if (enAleta === 2) {
+          const br = 0.34 + 0.2 * Math.sin((col - row) * 0.8) + 0.12 * ruidoB[i];
+          const mg = ((v - tip) / (-1 - tip) - Math.abs(u)) * hw;
+          if (mg < PASO_X) { ch = u < 0 ? "\\" : "/"; co = PAL_PERG[4]; }
+          else { ch = (row + col) % 2 === 0 ? "6" : "7"; co = colorPara(PAL_ROJO, br, ruidoB[i]); }
+          poner(i, -1, ch, co); continue;
+        }
+      } else if (enBorde && dentro) {
+        const sh = 0.5 + 0.5 * Math.sin(ahora * 3 + (col + row) * 0.35);
+        ch = Math.abs(u) > Math.abs(v) * hh / hw ? "|" : "="; co = PAL_DORADO[2 + Math.floor(sh * 3.4)]; poner(i, -1, ch, co); continue;
+      }
+      // sombra bajo el sobre
+      if (!dentro && c.rev > 0.35 && Math.abs(u - 0.03) <= 1 && Math.abs(v - 0.06) <= 1 && v > -0.9) { poner(i, -2, ":", "#140d06"); }
+    }
+  }
+  // ondas de aviso alrededor del sello (invitan a tocar)
+  if (c.listo && rs > 1) {
+    for (let k = 0; k < 2; k++) {
+      const ph = ((ahora * 0.5 + k * 0.5) % 1), rad = rs * (1.5 + ph * 3.6), n = Math.ceil(rad * TAU / PASO_X * 0.85);
+      const co = PAL_DORADO[Math.max(0, 4 - Math.floor(ph * 5))];
+      for (let j = 0; j < n; j++) {
+        const an = j / n * TAU, col = Math.round((ecx + Math.cos(an) * rad - MARGEN_X) / PASO_X), row = Math.round((ecyF + c.tipPx + Math.sin(an) * rad * 0.8 - MARGEN_Y) / PASO_Y);
+        if (col < 0 || col >= columnas || row < 0 || row >= filas) continue;
+        poner(row * columnas + col, -1.5, ph < 0.5 ? "o" : ".", co);
+      }
+    }
+  }
+}
+
+
+// ================= NUESTRO ANIVERSARIO · CAMBIA AQUÍ TUS PALABRAS 
+const TITULO = ["seras el six de mi seven ¡?, y aki una pedazo", "que significa todo pero no es nada sin ti"];
+// ↓↓ CAMBIA estas palabras por las tuyas (una línea por cada "comillas")
+const PALABRAS = ["Mi amor temkius por quedarte,", "por cada día a tu lado poke te yo te amar muchote ,", "y si te me escapas te secuestro y viviremos felices", "en pakistan💍"];
+// ↓↓ El poema (también se puede cambiar)
+const POEMA = ["Te quiero con el alma y sin medida,", "con todo lo que soy y lo que espero;", "si mil veces naciera en otra vida,", "mil veces te diría: a ti te quiero.", "", "Que pasen los inviernos sin herida,", "que el tiempo nos dibuje en la mirada", "contigo hasta lo eterno se hace vida,", "y sin tu amor,el mundo se queda sin sensacion."];
+// ==================================================================================
+const TP = 5;
+let fase = "ramo", tS = 0, tF = 0, tAbre = null, hoja = null, piezas = null, ew, eh, ecx, tFin = 0, listoEn = 1e9;
+const suave = x => { x = limitar01(x); return x * x * (3 - 2 * x); }, sale = x => 1 - Math.pow(1 - limitar01(x), 3);
+const BR = {}, brilla = c => BR[c] || (BR[c] = "#" + [1, 3, 5].map(i => Math.round(parseInt(c.slice(i, i + 2), 16) * .45 + 140).toString(16).padStart(2, "0")).join(""));
+function inversa(x, y, z) { const v1 = y * cX + z * sX, z1 = -y * sX + z * cX; return [x * cY - z1 * sY, v1, x * sY + z1 * cY]; }
+function caer(P, t) { const g = Math.pow(1 - limitar01(t / TP), 1.5); if (g <= 0) return P; const a = Math.cos(t * 2.3) * .75 * g;
+  return [P[0] * Math.cos(a) - P[1] * Math.sin(a) + Math.sin(t * 2.3) * 1.2 * g, P[0] * Math.sin(a) + P[1] * Math.cos(a) + 3.6 * g + .25 * g * Math.abs(Math.cos(t * 2.3)), P[2]]; }
+{ const orden = [...floresTallo].sort((a, b) => a.C[2] - b.C[2]);
+  const fin = TP + .3 + orden.length * .55; discos.forEach(d => d.retraso = d.pal === PAL_CINTA ? d.retraso + TP : fin - .5 + d.retraso * .25); ramitas.forEach(r => r.retraso = fin - .5 + r.retraso * .25); tallosSueltos.forEach(r => r.retraso += TP);
+  orden.forEach((d, k) => { d.vuela = TP + .6 + k * .55; d.k = k; }); tFin = fin + 4; }
+
+const ROSAS_P = [["#1a0105", "#52040f", "#93081f", "#d1263c", "#ffaca6"], ["#120106", "#38030f", "#66091f", "#9c2340", "#e58a98"], ["#3a1410", "#8a4238", "#c9806c", "#f2b8a4", "#fff2ea"], ["#4a4438", "#8f8672", "#cfc6ae", "#efe9d8", "#ffffff"]];
+const CAB = [[0, .66, 0], [-.31, .5, .2], [.31, .52, .18], [0, .3, .42], [-.58, .27, .08], [.58, .29, .06], [-.31, .07, .38], [.31, .08, .38], [-.23, .8, -.22], [.25, .82, -.22], [-.57, .61, -.12], [.57, .63, -.14]];
+const COLR = [0, 1, 0, 0, 2, 1, 1, 2, 3, 0, 0, 3], ORD = [8, 9, 10, 11, 0, 1, 2, 4, 5, 3, 6, 7], VERDE = ["#1c3d24", "#3f7a45", "#b4dca6"];
+function petalo(th, x, ct, st) {   // rosa de pétalos en espiral
+  const f = Math.PI / 2 * Math.exp(-th / (8 * Math.PI)), m = ((3.6 * th) % TAU + TAU) % TAU, X = 1 - .5 * Math.pow(1.25 * Math.pow(1 - m / Math.PI, 2) - .25, 2),
+    y = 1.95653 * x * x * Math.pow(1.27689 * x - 1, 2) * Math.sin(f), r = X * (x * Math.sin(f) + y * Math.cos(f)), h = X * (x * Math.cos(f) - y * Math.sin(f)) - .4, z = r * Math.cos(th);
+  return [r * Math.sin(th), h * ct - z * st, h * st + z * ct]; }
+function spriteRosa(pal, tau, R) {
+  const lado = R * 2.3, cel = Math.max(2.4, R / 26), n = Math.ceil(lado / cel), c = document.createElement("canvas"); c.width = c.height = Math.ceil(lado * dpr);
+  const g = c.getContext("2d"); g.scale(dpr, dpr); const zb = new Float32Array(n * n).fill(-9), br = new Float32Array(n * n), ct = Math.cos(tau), st = Math.sin(tau);
+  for (let th = -TAU; th < 15 * Math.PI; th += .03) for (let x = .04; x <= 1; x += .024) {
+    const p = petalo(th, x, ct, st), i = Math.floor((lado / 2 + p[0] * R) / cel), j = Math.floor((lado / 2 - p[1] * R) / cel), k = j * n + i;
+    if (i < 0 || j < 0 || i >= n || j >= n || p[2] <= zb[k]) continue; zb[k] = p[2];
+    const a = petalo(th + .004, x, ct, st), b = petalo(th, x + .004, ct, st), N = norm(cruz([a[0] - p[0], a[1] - p[1], a[2] - p[2]], [b[0] - p[0], b[1] - p[1], b[2] - p[2]])), s = N[2] < 0 ? -1 : 1;
+    const luz = Math.max(0, s * (N[0] * LUZ[0] + N[1] * LUZ[1] + N[2] * LUZ[2])), brillito = Math.pow(Math.max(0, s * (N[0] * -.26 + N[1] * .33 + N[2] * .9)), 14);
+    br[k] = Math.min(.99, .08 + .5 * luz + .16 * x + .4 * brillito + (x > .93 ? .3 : 0)); }
+  g.font = "bold " + cel * 1.55 + "px monospace"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; if (zb[k] === -9) continue; let v = br[k], lejos = 9, cerca = -9; for (const d of [-1, 1, -n, n]) { const o = zb[k + d]; if (o === undefined || o === -9) continue; lejos = Math.min(lejos, o); cerca = Math.max(cerca, o); }
+    if (cerca - zb[k] > .06) v *= .42; else if (zb[k] - lejos > .06) v = Math.min(.99, v + .22); const q = v * 5 | 0;
+    g.fillStyle = pal[Math.max(0, q - 1)]; g.fillRect(i * cel, j * cel, cel + .5, cel + .5); g.fillStyle = pal[Math.min(4, q + 1)]; g.fillText(".:-=+*o#%@"[v * 10 | 0], (i + .5) * cel, (j + .5) * cel); }
+  return { c, lado }; }
+let SPR = null, sprS = 0;
+function rejilla(n) { ctx.font = fuenteLed; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  for (let f = 0; f < filas; f++) for (let c = 0; c < columnas; c++) { const i = f * columnas + c; if (aChar[i] === null) continue;
+    ctx.fillStyle = metal(aColor[i], c, f, n); ctx.fillText(aChar[i], xs[c], ys[f]); } }
+function sobre(n, alfa) { ew = Math.min(W * .84, 560); eh = ew * .64; ecx = W / 2;
+  const tb = n - tS, to = tAbre === null ? 0 : n - tAbre, th = Math.PI * suave((to - .2) / .9);
+  zbuf.fill(-1e9); aChar.fill(null);
+  dibujarCarta({ kc: 1, ecy: H * .58, th, L: sale((to - .9) / .8), sel: 1 - limitar01(to / .3), rev: 1.2 * sale(tb / 1.9), borde: sale(tb / 1.5), dob: limitar01((tb - .9) / .9), letra: false, listo: tb > 2.2 && tAbre === null, tipPx: (-1 + 1.06 * Math.cos(th)) * eh / 2 }, n);
+  const ey = H * .58, a = ew / 2, b = eh / 2, L = sale((to - .9) / .8);
+  ctx.globalAlpha = alfa * sale(tb / 1.6); ctx.fillStyle = "#5c4328"; ctx.fillRect(ecx - a, ey - b, ew, eh); ctx.globalAlpha = alfa; rejilla(n);
+  if (L > 0) { if (!hoja) crearHoja(); const k = ew * .8 / hoja.w; ctx.save(); ctx.beginPath(); [[0, 0], [W, 0], [W, ey - b], [ecx + a, ey - b], [ecx, ey + eh * .03], [ecx - a, ey - b], [0, ey - b]].forEach(([x, y]) => ctx.lineTo(x, y)); ctx.clip();
+    ctx.drawImage(hoja.c, ecx - hoja.w * k / 2, ey - b * .2 - L * eh * .95, hoja.w * k, hoja.h * k); ctx.restore(); }
+  ctx.globalAlpha = 1; }
+function crearHoja() { hoja = hacerHoja(); const ls = [...TITULO, "", ...PALABRAS, "", "", ...POEMA, "", "Atentamente,", "tu enamorado"]; hoja.txt = disponer(ls, hoja.w * .76, Math.min(15, hoja.w * .043, hoja.h * .66 / (ls.length * 1.45))); }
+const TINTA = ["#07070c", "#1c1c34", "#45456e", "#100e1a", "#2a1f33", "#050508"];
+function hacerHoja() {
+  const w = Math.min(W * .94, 640), h = H * .95, c = document.createElement("canvas"); c.width = w * dpr; c.height = h * dpr;
+  const g = c.getContext("2d"); g.scale(dpr, dpr); const R = mulberry32(31), A = "01<>{}[]/\\=+*;:67xd", az = () => A[R() * A.length | 0];
+  g.beginPath();
+  for (let x = 4; x < w - 4; x += 12) g.lineTo(x, 4 + R() * 7); for (let y = 4; y < h - 4; y += 12) g.lineTo(w - 4 - R() * 7, y);
+  for (let x = w - 4; x > 4; x -= 12) g.lineTo(x, h - 4 - R() * 7); for (let y = h - 4; y > 4; y -= 12) g.lineTo(4 + R() * 7, y);
+  g.closePath(); g.fillStyle = "#e6e2d9"; g.fill(); g.save(); g.clip();
+  g.font = "bold 11px Consolas, monospace"; g.textAlign = "center"; g.textBaseline = "middle";
+  const P = ["#8f8a7e", "#aaa497", "#c3bdb0", "#d2cdc1", "#f6f4ee", "#ffffff"];
+  for (let y = 6; y < h; y += 10) for (let x = 5; x < w; x += 8) { g.fillStyle = P[Math.max(0, Math.min(5, (2.8 + 2 * Math.sin(x * .021 + y * .013) + (R() - .5) * 3) | 0))]; g.fillText(az(), x, y); }
+  const m = g.createRadialGradient(w / 2, h / 2, 20, w / 2, h / 2, h * .62); m.addColorStop(0, "#fbf9f3b8"); m.addColorStop(.65, "#fbf9f380"); m.addColorStop(1, "#fbf9f300"); g.fillStyle = m; g.fillRect(0, 0, w, h);
+  const oro = ["#8a6a1e", "#b8943a", "#e8cc78", "#b8943a"];
+  for (const d of [16, 26]) { for (let x = d, i = 0; x <= w - d; x += 8, i++) { g.fillStyle = oro[i % 4]; g.fillText(d > 20 ? "-" : "=", x, d); g.fillText(d > 20 ? "-" : "=", x, h - d); }
+    for (let y = d + 10, i = 0; y < h - d; y += 10, i++) { g.fillStyle = oro[i % 4]; g.fillText("|", d, y); g.fillText("|", w - d, y); } }
+  const r = spriteRosa(ROSAS_P[0], 1.15, Math.min(34, h * .042));
+  g.drawImage(r.c, w / 2 - r.lado / 2, h * .09 - r.lado / 2, r.lado, r.lado);
+  g.restore();
+  return { c, w, h };
+}
+const LETRA = s => "bold " + s + "px Consolas, 'Courier New', monospace";
+function disponer(lineas, w, max) { let s = max; ctx.font = LETRA(s); while (s > 13 && lineas.some(l => ctx.measureText(l).width > w)) ctx.font = LETRA(--s);
+  const L = []; lineas.forEach((l, j) => { let x = -ctx.measureText(l).width / 2; for (const ch of l) { const a = ctx.measureText(ch).width; if (ch !== " ") L.push({ ch, x: x + a / 2, y: (j - (lineas.length - 1) / 2) * s * 1.45 }); x += a; } });
+  return { L, s, font: LETRA(s) }; }
+// las letras bajan como código y se quedan en su lugar
+const GLIFOS = "01<>{}[]/\\=+*;:67xd♥", MT = {};
+function metal(h, x, y, n) { const b = Math.round((Math.sin(x * .17 + y * .23 - n * 1.6) + .5 * Math.sin(x * .06 - y * .1 + n * .7)) * 3), k = h + b;
+  if (!MT[k]) { const a = Math.abs(b) * .14, m = b > 0 ? [255, 240, 205] : [20, 8, 2]; MT[k] = "rgb(" + [1, 3, 5].map((i, j) => Math.round(parseInt(h.slice(i, i + 2), 16) * (1 - a) + m[j] * a)) + ")"; }
+  return MT[k]; }
+function terminal(d, t, top, cols, rastro, n, salida) {
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const m = W * ((n * .22) % 2 - 1), g = ctx.createLinearGradient(m, 0, m + W * 1.2, H * .3), v = [...cols, ...cols, ...cols];
+  v.forEach((c, i) => g.addColorStop(i / (v.length - 1), c));
+  d.L.forEach((l, i) => { const p = (t - i * .07) / .8; if (p <= 0) return;
+    const x = W / 2 + l.x, y0 = H / 2 + l.y, q = salida === undefined ? 0 : limitar01((salida - i * .08) / 1.1), cae = p < 1;
+    const y = cae ? top + (y0 - top) * sale(p) : y0 + q * q * H * .5;
+    if (cae || q > 0) { ctx.font = "bold " + d.s * .6 + "px Consolas, monospace"; ctx.fillStyle = rastro;
+      for (let j = 1; j < 8; j++) { const r = y - j * d.s * .55; if (r < top) break; ctx.globalAlpha = (1 - j / 8) * (cae ? .85 : 1 - q); ctx.fillText(GLIFOS[(i * 7 + j * 3 + (n * 14 | 0)) % GLIFOS.length], x, r); } }
+    const ch = cae ? GLIFOS[(i + (n * 18 | 0)) % GLIFOS.length] : l.ch;
+    ctx.globalAlpha = 1 - q; ctx.font = d.font; ctx.fillStyle = "#ffffff"; ctx.fillText(ch, x + 1, y + 1.5); ctx.fillStyle = g; ctx.fillText(ch, x, y);
+    if (!cae && p < 1.35 && !q) { ctx.globalAlpha = (1.35 - p) * 2.8; ctx.fillStyle = "#fffbe8"; ctx.fillText(ch, x, y); }
+    ctx.globalAlpha = 1; });
+  return d.L.length * .07 + .8;
+}
+// brillo de metal que recorre el papel, y lluvia de código mientras se escribe
+function brillo(n) { const x = W / 2 - hoja.w / 2 + 8, y = H / 2 - hoja.h / 2 + 8, m = ((n * .16) % 1.6 - .3) * hoja.w + x, g = ctx.createLinearGradient(m - 120, y, m + 120, y + 160);
+  g.addColorStop(0, "#fff0"); g.addColorStop(.5, "#fff6d8cc"); g.addColorStop(1, "#fff0");
+  ctx.save(); ctx.globalCompositeOperation = "soft-light"; ctx.fillStyle = g; ctx.fillRect(x, y, hoja.w - 16, hoja.h - 16); ctx.restore(); }
+function lluvia(n, alfa) { if (alfa <= 0) return; const x0 = W / 2 - hoja.w / 2 + 40, y0 = H / 2 - hoja.h / 2 + 40, al = hoja.h - 80;
+  ctx.font = "bold 11px Consolas, monospace"; ctx.fillStyle = "#8a5a22"; ctx.textAlign = "center";
+  for (let c = 0, x = x0; x < x0 + hoja.w - 80; x += 15, c++) { const cab = (n * (70 + hash2(c, 1) * 90) + hash2(c, 2) * al) % (al + 100);
+    for (let j = 0; j < 8; j++) { const y = cab - j * 13; if (y < 0 || y > al) continue; ctx.globalAlpha = alfa * (1 - j / 8); ctx.fillText(GLIFOS[(c * 5 + j + (n * 10 | 0)) % GLIFOS.length], x, y0 + y); } }
+  ctx.globalAlpha = 1; }
+function carta(n) {
+  if (!hoja) crearHoja();
+  const tb = n - tF, e = suave(tb / 1.8), k0 = Math.min(W * .84, 560) * .8 / hoja.w, k = k0 + (1 - k0) * e, y0 = H * .58 - eh * 1.05 + hoja.h * k0 / 2;
+  if (tb < 1.2) sobre(n, 1 - tb / 1.2);
+  ctx.save(); ctx.translate(W / 2, y0 + (H / 2 - y0) * e); ctx.rotate(Math.sin(e * Math.PI) * -.05); ctx.scale(k, k); ctx.drawImage(hoja.c, -hoja.w / 2, -hoja.h / 2, hoja.w, hoja.h); ctx.restore();
+  if (tb < 2) return;
+  brillo(n); lluvia(n, .4 - Math.max(0, tb - 2.8 - hoja.txt.L.length * .07) * .25);
+  const dur = terminal(hoja.txt, tb - 2, H / 2 - hoja.h / 2 + 40, TINTA, "#8a7430", n); listoEn = tF + 2 + dur;
+  if (n > listoEn + 60) reiniciar();
+}
+function reiniciar() { fase = "ramo"; inicio = previo = performance.now(); tAbre = null; hoja = null; listoEn = 1e9; ang = 0.5; discos.forEach(d => d.Cactual = null); }
+function escena(n) {
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  if (fase === "sobre") { sobre(n, 1); if (tAbre !== null && n - tAbre > 2) { fase = "carta"; tF = n; } }
+  else carta(n);
+}
+lienzo.addEventListener("click", () => { const n = performance.now() / 1000;
+  if (fase === "ramo") { if (inicio < 0) inicio = previo = performance.now(); else if (n - inicio / 1000 > tFin + 1) { fase = "sobre"; tS = n; } }
+  else if (fase === "sobre") { if (tAbre === null && n - tS > 1.8) tAbre = n; }
+  else if (fase === "carta" && n > listoEn) reiniciar(); });
+window.addEventListener("resize", () => { if (fase === "carta") hoja = null; else if (hoja) hoja.a = null; });
+configurar();
+let inicio = -1, previo = performance.now();
+
+function cuadro(ahoraMs) {
+  const t = inicio < 0 ? 0 : (ahoraMs - inicio) / 1000;
+  const dt = Math.min(0.05, (ahoraMs - previo) / 1000);
+  previo = ahoraMs;
+  if (fase === "ramo" && t > tFin + 6) { fase = "sobre"; tS = ahoraMs / 1000; }
+  if (fase !== "ramo") { escena(ahoraMs / 1000); requestAnimationFrame(cuadro); return; }
+  if (!arrastrando && t > tFin) ang += dt * VEL_GIRO * Math.min(1, (t - tFin) / 3);
+  const aX = 0.17 + 0.025 * Math.sin(t * 0.7);
+  cY = Math.cos(ang); sY = Math.sin(ang);
+  cX = Math.cos(aX); sX = Math.sin(aX);
+
+  zbuf.fill(-1e9); aChar.fill(null); aColor.fill(null);
+
+  // 1) Papel blanco arrugado (crece de la punta hacia arriba)
+  const limiteAnillo = ANILLOS;
+  for (const q of cono) {
+    if (q.a > limiteAnillo) continue;
+    const nx1 = q.nx * cY + q.nz * sY, nz1 = -q.nx * sY + q.nz * cY;
+    const ny2 = q.ny * cX - nz1 * sX, nz2 = q.ny * sX + nz1 * cX;
+    const f = suave((t - 1.8) / 3); if (nz2 < 0.02 && f > .9) continue;                     // cara de atrás: no se dibuja
+    const u = q.phi / TAU - .5, ola = Math.sin(u * 9 + q.t * 4 - t * 3.2), Pc = rotar([q.x, q.y, q.z]);
+    const px = u * (.6 + 1.7 * q.t), py = q.t * 1.35 - .6, pz = .25 * ola;
+    const P = caer([px + (Pc[0] - px) * f, py + (Pc[1] - py) * f, pz + (Pc[2] - pz) * f], t);
+    const k = S * D / (D - P[2]);
+    const col = Math.round((cx + P[0] * k - MARGEN_X) / PASO_X);
+    const row = Math.round((cy - P[1] * k - MARGEN_Y) / PASO_Y);
+    if (col < 0 || col >= columnas || row < 0 || row >= filas) continue;
+    const i = row * columnas + col;
+    const luz = limitar01(nx1 * LUZ[0] + ny2 * LUZ[1] + nz2 * LUZ[2]);
+    let br, pal;
+    if (q.cinta) {
+      pal = PAL_CINTA;
+      br = 0.42 + 0.45 * luz + 0.10 * q.A;
+    } else {
+      pal = PAL_PAPEL;
+      br = 0.68 + 0.30 * luz + 0.13 * q.A + 0.05 * q.rim;
+      if (q.crease === 1) br -= 0.34;
+      else if (q.crease === 2) br -= 0.48;
+      br -= 0.16 * Math.max(0, 0.45 - luz);          // zonas en sombra del papel
+    }
+    br = limitar01(br * f + (.74 + .22 * ola) * (1 - f));
+    if (f < .6) pal = PAL_PAPEL;
+    poner(i, P[2], caracterPara(br, ruidoA[i]), colorPara(pal, br, ruidoB[i]));
+  }
+
+  // 2) Ramitas
+  for (const r of ramitas) {
+    const p = salidaCubica((t - r.retraso) / 3.0);
+    const hasta = Math.floor(p * (r.pts.length - 1));
+    for (let j = 0; j < hasta; j++) dibujarLinea(r.pts[j], r.pts[j + 1], PAL_SALVIA);
+  }
+
+  // 2b) Tallos sueltos debajo del nudo (crecen despacio)
+  for (const ts of tallosSueltos) {
+    const p = salidaCubica((t - ts.retraso) / 2.4);
+    if (p <= 0.02) continue;
+    const fin = [ts.p0[0] + (ts.p1[0] - ts.p0[0]) * p, ts.p0[1] + (ts.p1[1] - ts.p0[1]) * p, ts.p0[2] + (ts.p1[2] - ts.p0[2]) * p];
+    dibujarLinea(ts.p0, fin, PAL_SALVIA);
+    if (p > 0.97) dibujarPunto(fin, "o", "#d8d2a6");      // extremo cortado, más claro
+  }
+
+  // 3) Discos: hojas, flores, rellenos
+  for (const d of discos) dibujarDisco(d, t);
+
+  // 4) Tallos de las flores principales
+  for (const f of floresTallo) {
+    if (!f.Cactual || (f.vuela !== undefined ? t < f.vuela + 2.1 : t < f.retraso)) continue;
+    const fin = [f.Cactual[0] - f.n[0] * 0.07, f.Cactual[1] - f.n[1] * 0.07, f.Cactual[2] - f.n[2] * 0.07];
+    dibujarLinea([f.C[0] * 0.05, CONO_Y0 + 0.03, f.C[2] * 0.05], fin, PAL_SALVIA);
+  }
+
+  // ---------- Dibujo ----------
+  ctx.fillStyle = FONDO;
+  ctx.fillRect(0, 0, W, H);
+  ctx.font = fuenteLed;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  const fondo = new Map();
+  for (const e of estrellas) {
+    const p = 0.5 + 0.5 * Math.sin(t * 2 + e.fase);
+    if (p > 0.3) fondo.set(e.i, [e.ch, COLORES_ESTRELLA[Math.min(3, Math.floor(p * 4))]]);
+  }
+  if (t > 8) {
+    const aparece = limitar01((t - 8) / 3);
+    for (const g of digitos) {
+      const p = 0.5 + 0.5 * Math.sin(t * 2.6 + g.fase);
+      if (p > 0.12 && p * aparece > 0.12) fondo.set(g.i, [g.d, DORADO[Math.min(3, Math.floor(p * 4))]]);
+    }
+  }
+
+  for (let fila = 0; fila < filas; fila++) {
+    for (let col = 0; col < columnas; col++) {
+      const i = fila * columnas + col;
+      let ch, co;
+      if (aChar[i] !== null) { ch = aChar[i]; co = aColor[i]; }
+      else if (fondo.has(i)) { [ch, co] = fondo.get(i); }
+      else if ((fila + col) % 5 === 0) { ch = "·"; co = COLOR_AMBIENTE; }
+      else continue;
+      ctx.fillStyle = co;
+      ctx.fillText(ch, xs[col], ys[fila]);
+    }
+  }
+
+  // Corazones y pétalos flotando
+  if (t > 7) {
+    ctx.globalAlpha = limitar01((t - 7) / 3);
+    for (const h of corazones) {
+      h.y -= h.v * dt;
+      if (h.y < -20) { h.y = H + 20; h.x = lado(); }
+      ctx.fillStyle = h.c;
+      ctx.font = "bold " + h.tam.toFixed(1) + "px " + FUENTE_SIMBOLOS;
+      ctx.fillText("♥", h.x + Math.sin(t * 0.9 + h.fase) * 12 * escalaUI, h.y);
+    }
+    ctx.font = fuenteLed;
+    for (const p of petalosCaen) {
+      p.y += p.v * dt;
+      if (p.y > H + 10) { p.y = -10; p.x = lado(); }
+      ctx.fillStyle = p.c;
+      ctx.fillText(p.ch, p.x + Math.sin(t * 1.1 + p.fase) * 16 * escalaUI, p.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  requestAnimationFrame(cuadro);
+}
+requestAnimationFrame(cuadro);
+</script>
+</body>
+</html>
